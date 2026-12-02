@@ -252,6 +252,82 @@ public final class BytecodeTestRunner {
                 """, "1 2");
         checkEmptyArrayParameter();
         System.out.println("[PASS] Array assignments use declared dimensions without requiring a previous row");
+
+        checkOutput("""
+                routine main() is
+                    var n is 42
+                    type Row is array [1 + n * 0] integer
+                    type Box is record var value is n * 0; var items: Row end
+                    var a: Row
+                    var box: Box
+                    print a.size, " ", box.value, " ", box.items.size
+                end
+                """, "1 0 1");
+        System.out.println("[PASS] Optimized array bounds and field defaults survive unused-local removal");
+
+        checkOutput("""
+                routine main() is
+                    var x is 2
+                    print -(x + 1) * 2, " ", not (x = 1), " ", +(-(x)) as real
+                end
+                """, "-6 true -2.0");
+        System.out.println("[PASS] Unary operators accept grouped operands and retain precedence");
+
+        checkMatrixParameters();
+        checkRecordArrayDefaults();
+    }
+
+    private static void checkMatrixParameters() throws Exception {
+        checkOutput("""
+                routine width(a: array [] array [] integer): integer => a[0].size
+                routine replace(n: integer, a: array [] array [n] integer) is
+                    var row: array [n] integer
+                    row[0] := 42
+                    a[0] := row
+                end
+                routine main() is
+                    var a: array [2] array [3] integer
+                    replace(3, a)
+                    print width(a), " ", a[0][0]
+                end
+                """, "3 42");
+        checkArrayError("""
+                routine width(n: integer, a: array [] array [n] integer) is print a[0].size end
+                routine main() is var a: array [2] array [3] integer; width(4, a) end
+                """, "Argument 'a' array size mismatch at dimension 2");
+        checkArrayError("""
+                routine replace(a: array [] array [] integer) is
+                    var shortRow: array [2] integer
+                    a[0] := shortRow
+                end
+                routine main() is var a: array [2] array [3] integer; replace(a) end
+                """, "Assignment array size mismatch at dimension 1");
+        System.out.println("[PASS] Open matrix parameters accept fixed matrices and preserve row sizes");
+    }
+
+    private static void checkRecordArrayDefaults() throws Exception {
+        checkOutput("""
+                var calls is 0
+                routine next(): integer is calls := calls + 1; return calls end
+                type R is record var value: integer is next() end
+                var a: array [2] R
+                routine main() is
+                    print a[0].value, " ", a[1].value
+                    a[0].value := 10
+                    print a[0].value, " ", a[1].value, " ", calls
+                end
+                """, "1 2\n10 2 2");
+        checkOutput("""
+                routine build(seed: integer) is
+                    type R is record var value is seed end
+                    type Box is record var grid: array [2] array [2] R end
+                    var b: Box
+                    b.grid[0][0].value := 1
+                    print b.grid[0][0].value, " ", b.grid[0][1].value, " ", b.grid[1][0].value
+                end
+                routine main() is build(7) end
+                """, "1 7 7");
+        System.out.println("[PASS] Arrays construct a separate initialized record for each element");
     }
 
     private static void checkEmptyArrayParameter() throws Exception {
