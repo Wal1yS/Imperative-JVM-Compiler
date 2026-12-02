@@ -141,6 +141,47 @@ public final class BytecodeTestRunner {
                 end
                 """, "3 4");
         System.out.println("[PASS] Array return sizes can refer to routine parameters");
+        checkOutput("""
+                type T is integer
+                var grid: array [2] array [3] string
+                routine echo(T: integer, x: T): T => x
+                routine main() is
+                    var words: array [2] string
+                    print words[0] = "", " ", grid[1][2] = "", " ", echo(0, 42)
+                end
+                """, "true true 42");
+        for (int size : List.of(0, -1)) {
+            checkArrayError("""
+                    routine f(n: integer) is var a: array [2] array [n] real end
+                    routine main() is f(%d) end
+                    """.formatted(size), "Array size must be positive");
+        }
+        checkArrayError("""
+                routine build(n: integer): array [n] integer is
+                    var a: array [1] integer
+                    return a
+                end
+                routine main() is build(3) end
+                """, "Return array size mismatch at dimension 1");
+        checkArrayError("""
+                routine pass(n: integer, a: array [2] array [n] integer): array [2] array [n] integer => a
+                routine caller(m: integer) is
+                    var matrix: array [2] array [m] integer
+                    pass(4, matrix)
+                end
+                routine main() is caller(3) end
+                """, "Return array size mismatch at dimension 2");
+        System.out.println("[PASS] String defaults, signature type names and runtime array dimensions");
+    }
+
+    private static void checkArrayError(String source, String expected) throws Exception {
+        try {
+            execute(source);
+            throw new AssertionError("Expected runtime error: " + expected);
+        } catch (InvocationTargetException e) {
+            if (!(e.getCause() instanceof IllegalArgumentException error)
+                    || !expected.equals(error.getMessage())) throw e;
+        }
     }
 
     private static void checkLexicalError(String source, String expected) {

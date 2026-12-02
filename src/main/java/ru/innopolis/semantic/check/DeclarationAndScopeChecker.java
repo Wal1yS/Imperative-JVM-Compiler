@@ -30,7 +30,7 @@ import java.util.List;
  */
 public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
     private final SemanticContext context;
-    private boolean resolvingReturnType;
+    private boolean resolvingSignatureType;
 
     public DeclarationAndScopeChecker(SemanticContext context) {
         this.context = context;
@@ -131,19 +131,14 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             if (routineScope.findInScope(param.getName()) != null) {
                 context.addError(param.getPosition(), "Duplicate parameter name '" + param.getName() + "' in routine '" + node.getName() + "'");
             } else {
-                param.accept(this, routineScope);
+                visitSignatureType(param.getType(), routineScope);
                 ParameterSymbol paramSym = new ParameterSymbol(param.getName(), param.getPosition(), param.getType());
                 routineScope.define(paramSym);
                 context.putDeclaredSymbol(param, paramSym);
             }
         }
         if (node.getReturnType() != null) {
-            resolvingReturnType = true;
-            try {
-                node.getReturnType().accept(this, routineScope);
-            } finally {
-                resolvingReturnType = false;
-            }
+            visitSignatureType(node.getReturnType(), routineScope);
         }
 
         if (node.getBody() != null) {
@@ -154,6 +149,15 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
         }
 
         return null;
+    }
+
+    private void visitSignatureType(ru.innopolis.ast.TypeNode type, RoutineScope scope) {
+        resolvingSignatureType = true;
+        try {
+            type.accept(this, scope);
+        } finally {
+            resolvingSignatureType = false;
+        }
     }
 
     @Override
@@ -341,8 +345,8 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
     @Override
     public Void visit(NamedTypeNode node, IScope scope) {
         Symbol symbol = scope.resolve(node.getName());
-        // A return type can use a parameter in an array bound and a global type with the same name.
-        if (resolvingReturnType && symbol instanceof ParameterSymbol) {
+        // A signature can use a parameter in an array bound and a global type with the same name.
+        if (resolvingSignatureType && symbol instanceof ParameterSymbol) {
             symbol = context.getGlobalScope().resolve(node.getName());
         }
         if (symbol instanceof TypeSymbol type) {
