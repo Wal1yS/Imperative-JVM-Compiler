@@ -225,6 +225,48 @@ public final class BytecodeTestRunner {
                 routine main() is check(3) end
                 """, "Assignment array size mismatch at dimension 1");
         System.out.println("[PASS] String defaults, signature type names and runtime array dimensions");
+
+        checkOutput("""
+                var evaluations is 0
+                routine width(): integer is
+                    evaluations := evaluations + 1
+                    return 2
+                end
+                routine init(): array integer
+                var a: array [width()] integer is init()
+                routine init(): array integer is
+                    var b: array [2] integer
+                    a := b
+                    return a
+                end
+                routine main() is print evaluations, " ", a.size end
+                """, "1 2");
+        checkEmptyArrayParameter();
+        System.out.println("[PASS] Array assignments use declared dimensions without requiring a previous row");
+    }
+
+    private static void checkEmptyArrayParameter() throws Exception {
+        var replace = loadProgram("""
+                routine replace(n: integer, m: integer, a: array array [n] integer,
+                        b: array array [m] integer): integer is
+                    n := n + 1
+                    a := b
+                    return a.size
+                end
+                routine main() is end
+                """).getMethod("replace", int.class, int.class, int[][].class, int[][].class);
+        int[][] empty = new int[0][];
+        Object result = replace.invoke(null, 3, 3, empty, new int[][]{{1, 2, 3}});
+        if (!Integer.valueOf(1).equals(result)) {
+            throw new AssertionError("Expected the replacement array to have one row, got " + result);
+        }
+        try {
+            replace.invoke(null, 3, 2, empty, new int[][]{{1, 2}});
+            throw new AssertionError("Expected a size mismatch for the inner dimension");
+        } catch (InvocationTargetException e) {
+            if (!(e.getCause() instanceof IllegalArgumentException error)
+                    || !"Assignment array size mismatch at dimension 2".equals(error.getMessage())) throw e;
+        }
     }
 
     private static void checkArrayError(String source, String expected) throws Exception {
@@ -255,18 +297,23 @@ public final class BytecodeTestRunner {
         }
     }
 
-    private static String execute(String source) throws Exception {
+    private static Class<?> loadProgram(String source) throws Exception {
         var program = new Parser(new Scanner(source).scanTokens()).parseProgram();
         var analysis = SemanticAnalyzer.analyze(program);
         if (!analysis.isSuccess()) throw new AssertionError(analysis.getErrors());
         String name = "CompiledProgram";
         var loader = new BytecodeClassLoader();
         loader.addClasses(JVMCodeGenerator.compile(analysis, name));
+        return loader.loadClass(name);
+    }
+
+    private static String execute(String source) throws Exception {
+        var main = loadProgram(source).getMethod("main", String[].class);
         var output = new ByteArrayOutputStream();
         PrintStream original = System.out;
         try (var capture = new PrintStream(output, true, StandardCharsets.UTF_8)) {
             System.setOut(capture);
-            loader.runMain(name);
+            main.invoke(null, (Object) new String[0]);
         } finally {
             System.setOut(original);
         }

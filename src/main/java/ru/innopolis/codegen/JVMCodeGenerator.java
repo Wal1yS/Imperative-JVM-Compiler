@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.IntConsumer;
 
 /**
  * JVM Bytecode Generator implementing ASTVisitor.
@@ -43,6 +44,8 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     private final Map<RecordType, List<Symbol>> constructorParameters = new HashMap<>();
     private final Map<Symbol, RecordType> constructorFields = new HashMap<>();
 
+    private final Map<Symbol, List<Integer>> globalArrayDimensions = new HashMap<>();
+    private final Map<Symbol, List<Integer>> parameterDimensionSlots = new HashMap<>();
     private List<Integer> returnDimensionSlots = List.of();
 
     private ClassWriter newClassWriter(CodegenContext context) {
@@ -180,6 +183,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
                     context.registerGlobalVariable(varSym, varDecl.getName());
                     String desc = JVMTypeMapper.toDescriptor(type, internalClassName);
                     cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, varDecl.getName(), desc, null, null).visitEnd();
+                    if (varDecl.getType() != null) registerGlobalArrayDimensions(varSym, type, cw);
                 }
             } else if (decl instanceof RoutineDeclarationNode routineDecl) {
                 routines.add(routineDecl);
@@ -228,6 +232,23 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         context.registerRoutineDescriptor(routine.getName(), descriptor);
     }
 
+    private void registerGlobalArrayDimensions(Symbol symbol, Type type, ClassWriter writer) {
+        List<Integer> dynamicDimensions = new ArrayList<>();
+        int depth = 0;
+        for (Type component = type; component instanceof ArrayType array; component = array.getElementType(), depth++) {
+            if (array.isSized() && array.getSize() == null) {
+                dynamicDimensions.add(depth);
+                writer.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
+                        globalDimensionField(symbol, depth), "I", null, null).visitEnd();
+            }
+        }
+        if (!dynamicDimensions.isEmpty()) globalArrayDimensions.put(symbol, dynamicDimensions);
+    }
+
+    private String globalDimensionField(Symbol symbol, int depth) {
+        return "$arraySize$" + symbol.getName() + "$" + depth;
+    }
+
     private void generateStaticInitializer(List<VariableDeclarationNode> globalVars, CodegenContext context) {
         if (globalVars.isEmpty()) return;
 
@@ -242,7 +263,9 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
             Type type = context.getSymbolType(sym); // Why
             String desc = JVMTypeMapper.toDescriptor(type, context.getProgramClassName());
 
-            if (varDecl.getInitializer() != null) {
+            if (globalArrayDimensions.containsKey(sym)) {
+                emitGlobalArray(varDecl, sym, (ArrayType) type, context);
+            } else if (varDecl.getInitializer() != null) {
                 emitCheckedArrayValue(varDecl.getType() == null ? null : type,
                         () -> varDecl.getInitializer().accept(this, context), null, "Initializer", context);
             } else {
@@ -256,6 +279,26 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitEnd();
         context.setLocalIndexManager(null);
         context.setCurrentMethodVisitor(null);
+    }
+
+    private void emitGlobalArray(VariableDeclarationNode declaration, Symbol symbol, ArrayType type,
+            CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        LocalVariableIndexManager locals = context.getLocalIndexManager();
+        locals.enterScope();
+        List<Integer> dimensions = captureArrayDimensions(type, null, context);
+        // Initializers can call a routine that assigns to the global before its value has been stored.
+        for (int depth : globalArrayDimensions.get(symbol)) {
+            mv.visitVarInsn(Opcodes.ILOAD, dimensions.get(depth));
+            mv.visitFieldInsn(Opcodes.PUTSTATIC, context.getProgramClassName(), globalDimensionField(symbol, depth), "I");
+        }
+        if (declaration.getInitializer() == null) {
+            emitNewArray(type, dimensions, context);
+        } else {
+            declaration.getInitializer().accept(this, context);
+            checkArrayDimensions(dimensions, 0, "Initializer", context);
+        }
+        locals.exitScope();
     }
 
     private void generateMainEntryPoint(CodegenContext context) {
@@ -315,18 +358,15 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
             slotManager.allocateSlot(sym, type);
         }
 
+        parameterDimensionSlots.clear();
         for (ParameterNode parameter : node.getParameters()) {
             Symbol symbol = context.getSemanticContext().getDeclaredSymbol(parameter);
-            Type type = context.getSymbolType(symbol);
-            if (type instanceof ArrayType) {
-                slotManager.enterScope();
-                List<Integer> dimensions = captureArrayDimensions(type, null, context);
-                if (!dimensions.isEmpty()) {
-                    emitVariableLoad(symbol, context);
-                    checkArrayDimensions(dimensions, 0, "Argument '" + parameter.getName() + "'", context);
-                    mv.visitInsn(Opcodes.POP);
-                }
-                slotManager.exitScope();
+            List<Integer> dimensions = captureArrayDimensions(context.getSymbolType(symbol), null, context);
+            if (!dimensions.isEmpty()) {
+                parameterDimensionSlots.put(symbol, dimensions);
+                emitVariableLoad(symbol, context);
+                checkArrayDimensions(dimensions, 0, "Argument '" + parameter.getName() + "'", context);
+                mv.visitInsn(Opcodes.POP);
             }
         }
 
@@ -692,7 +732,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
             Symbol sym = context.getResolvedSymbol(varRef);
             Type type = context.getSymbolType(sym);
             emitCheckedArrayValue(type, () -> node.getValue().accept(this, context),
-                    () -> emitVariableLoad(sym, context), "Assignment", context);
+                    depth -> emitVariableDimension(sym, depth, context), "Assignment", context);
 
             if (context.isGlobalVariable(sym)) {
                 String fieldName = context.getGlobalFieldName(sym);
@@ -709,17 +749,19 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
             element.getArray().accept(this, context);
             element.getIndex().accept(this, context);
             Type type = context.getExpressionType(element);
-            emitCheckedArrayValue(type, () -> node.getValue().accept(this, context), () -> {
-                mv.visitInsn(Opcodes.DUP2);
-                mv.visitInsn(Opcodes.AALOAD);
-            }, "Assignment", context);
+            emitCheckedArrayValue(type, () -> node.getValue().accept(this, context),
+                    depth -> emitPreviousDimension(depth, () -> {
+                        mv.visitInsn(Opcodes.DUP2);
+                        mv.visitInsn(Opcodes.AALOAD);
+                    }, context), "Assignment", context);
             mv.visitInsn(arrayOpcode(type, Opcodes.IASTORE, context));
         } else if (node.getTarget() instanceof RecordAccessNode field) {
             field.getRecord().accept(this, context);
-            emitCheckedArrayValue(context.getExpressionType(field), () -> node.getValue().accept(this, context), () -> {
-                mv.visitInsn(Opcodes.DUP);
-                emitFieldAccess(field, Opcodes.GETFIELD, context);
-            }, "Assignment", context);
+            emitCheckedArrayValue(context.getExpressionType(field), () -> node.getValue().accept(this, context),
+                    depth -> emitPreviousDimension(depth, () -> {
+                        mv.visitInsn(Opcodes.DUP);
+                        emitFieldAccess(field, Opcodes.GETFIELD, context);
+                    }, context), "Assignment", context);
             emitFieldAccess(field, Opcodes.PUTFIELD, context);
         } else {
             throw new IllegalArgumentException("Invalid assignment target: " + node.getTarget());
@@ -950,11 +992,16 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     }
 
     private void emitNewArray(ArrayType array, CodegenContext context) {
+        emitNewArray(array, List.of(), context);
+    }
+
+    private void emitNewArray(ArrayType array, List<Integer> dimensionSlots, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         int dimensions = 0;
         Type element = array;
         while (element instanceof ArrayType dimension && dimension.isSized()) {
-            emitDimension(dimension, context);
+            if (dimensionSlots.isEmpty()) emitDimension(dimension, context);
+            else mv.visitVarInsn(Opcodes.ILOAD, dimensionSlots.get(dimensions));
             dimensions++;
             element = dimension.getElementType();
         }
@@ -1007,7 +1054,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
-    private void emitCheckedArrayValue(Type type, Runnable emitValue, Runnable loadPrevious,
+    private void emitCheckedArrayValue(Type type, Runnable emitValue, IntConsumer emitExpectedDimension,
             String operation, CodegenContext context) {
         if (!(type instanceof ArrayType)) {
             emitValue.run();
@@ -1016,28 +1063,22 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
 
         LocalVariableIndexManager locals = context.getLocalIndexManager();
         locals.enterScope();
-        List<Integer> dimensions = captureArrayDimensions(type, loadPrevious, context);
+        List<Integer> dimensions = captureArrayDimensions(type, emitExpectedDimension, context);
         emitValue.run();
         if (!dimensions.isEmpty()) checkArrayDimensions(dimensions, 0, operation, context);
         locals.exitScope();
     }
 
-    private List<Integer> captureArrayDimensions(Type type, Runnable loadPrevious, CodegenContext context) {
+    private List<Integer> captureArrayDimensions(Type type, IntConsumer emitExpectedDimension, CodegenContext context) {
         List<Integer> dimensions = new ArrayList<>();
         MethodVisitor mv = context.getCurrentMethodVisitor();
         for (Type component = type; component instanceof ArrayType array; component = array.getElementType()) {
             int slot = -1;
             if (array.isSized()) {
-                if (loadPrevious == null || array.getSize() != null) {
+                if (emitExpectedDimension == null || array.getSize() != null) {
                     emitDimension(array, context);
                 } else {
-                    // A dynamically sized destination keeps the shape established at initialization.
-                    loadPrevious.run();
-                    for (int depth = 0; depth < dimensions.size(); depth++) {
-                        mv.visitInsn(Opcodes.ICONST_0);
-                        mv.visitInsn(Opcodes.AALOAD);
-                    }
-                    mv.visitInsn(Opcodes.ARRAYLENGTH);
+                    emitExpectedDimension.accept(dimensions.size());
                 }
                 slot = context.getLocalIndexManager().allocateTemporarySlot(PrimitiveType.INTEGER);
                 mv.visitVarInsn(Opcodes.ISTORE, slot);
@@ -1048,11 +1089,55 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return dimensions;
     }
 
+    private void emitVariableDimension(Symbol symbol, int depth, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        List<Integer> parameterSlots = parameterDimensionSlots.get(symbol);
+        if (parameterSlots != null) {
+            mv.visitVarInsn(Opcodes.ILOAD, parameterSlots.get(depth));
+        } else if (globalArrayDimensions.containsKey(symbol)) {
+            mv.visitFieldInsn(Opcodes.GETSTATIC, context.getProgramClassName(), globalDimensionField(symbol, depth), "I");
+        } else {
+            emitPreviousDimension(depth, () -> emitVariableLoad(symbol, context), context);
+        }
+    }
+
+    private void emitPreviousDimension(int depth, Runnable loadPrevious, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        LocalVariableIndexManager locals = context.getLocalIndexManager();
+        locals.enterScope();
+        int length = locals.allocateTemporarySlot(PrimitiveType.INTEGER);
+        // Zero means there was no reachable row from which to recover this positive size.
+        emitIntConstant(0, mv);
+        mv.visitVarInsn(Opcodes.ISTORE, length);
+        loadPrevious.run();
+        findPreviousDimension(depth, length, context);
+        mv.visitInsn(Opcodes.POP);
+        mv.visitVarInsn(Opcodes.ILOAD, length);
+        locals.exitScope();
+    }
+
+    private void findPreviousDimension(int depth, int length, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        Label absent = new Label();
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitJumpInsn(Opcodes.IFNULL, absent);
+        if (depth == 0) {
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitInsn(Opcodes.ARRAYLENGTH);
+            mv.visitVarInsn(Opcodes.ISTORE, length);
+        } else {
+            forEachRow(context, () -> findPreviousDimension(depth - 1, length, context), length);
+        }
+        mv.visitLabel(absent);
+    }
+
     private void checkArrayDimensions(List<Integer> dimensions, int depth, String operation, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         int slot = dimensions.get(depth);
         if (slot >= 0) {
             Label matches = new Label();
+            mv.visitVarInsn(Opcodes.ILOAD, slot);
+            mv.visitJumpInsn(Opcodes.IFEQ, matches);
             mv.visitInsn(Opcodes.DUP);
             mv.visitInsn(Opcodes.ARRAYLENGTH);
             mv.visitVarInsn(Opcodes.ILOAD, slot);
@@ -1067,6 +1152,10 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
 
     // Visit each row on the operand stack, preserving the original array reference.
     private void forEachRow(CodegenContext context, Runnable emitRowBody) {
+        forEachRow(context, emitRowBody, -1);
+    }
+
+    private void forEachRow(CodegenContext context, Runnable emitRowBody, int foundLengthSlot) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         LocalVariableIndexManager locals = context.getLocalIndexManager();
         locals.enterScope();
@@ -1085,6 +1174,10 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitInsn(Opcodes.AALOAD);
         emitRowBody.run();
         mv.visitInsn(Opcodes.POP);
+        if (foundLengthSlot >= 0) {
+            mv.visitVarInsn(Opcodes.ILOAD, foundLengthSlot);
+            mv.visitJumpInsn(Opcodes.IFGT, end);
+        }
         mv.visitIincInsn(index, 1);
         mv.visitJumpInsn(Opcodes.GOTO, loop);
         mv.visitLabel(end);
