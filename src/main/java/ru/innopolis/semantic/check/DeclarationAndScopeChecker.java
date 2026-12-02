@@ -30,6 +30,7 @@ import java.util.List;
  */
 public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
     private final SemanticContext context;
+    private boolean resolvingReturnType;
 
     public DeclarationAndScopeChecker(SemanticContext context) {
         this.context = context;
@@ -116,13 +117,8 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             return null;
         }
 
-        if (node.isForwardDeclaration()) {
-            // Forward declarations have no body to traverse
-            return null;
-        }
-
-        RoutineSymbol rSym = (RoutineSymbol) scope.findInScope(node.getName());
-        if (rSym != null && rSym.isForward()) {
+        if (!(context.getDeclaredSymbol(node) instanceof RoutineSymbol rSym)) return null;
+        if (!node.isForwardDeclaration() && rSym.isForward()) {
             rSym.setForward(false);
             rSym.setDefined(true);
         }
@@ -135,10 +131,18 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             if (routineScope.findInScope(param.getName()) != null) {
                 context.addError(param.getPosition(), "Duplicate parameter name '" + param.getName() + "' in routine '" + node.getName() + "'");
             } else {
+                param.accept(this, routineScope);
                 ParameterSymbol paramSym = new ParameterSymbol(param.getName(), param.getPosition(), param.getType());
                 routineScope.define(paramSym);
                 context.putDeclaredSymbol(param, paramSym);
-                param.accept(this, routineScope);
+            }
+        }
+        if (node.getReturnType() != null) {
+            resolvingReturnType = true;
+            try {
+                node.getReturnType().accept(this, routineScope);
+            } finally {
+                resolvingReturnType = false;
             }
         }
 
@@ -336,8 +340,14 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
 
     @Override
     public Void visit(NamedTypeNode node, IScope scope) {
-        Symbol sym = scope.resolve(node.getName());
-        if (sym == null || !(sym instanceof TypeSymbol)) {
+        Symbol symbol = scope.resolve(node.getName());
+        // A return type can use a parameter in an array bound and a global type with the same name.
+        if (resolvingReturnType && symbol instanceof ParameterSymbol) {
+            symbol = context.getGlobalScope().resolve(node.getName());
+        }
+        if (symbol instanceof TypeSymbol type) {
+            context.putResolvedType(node, type);
+        } else {
             context.addError(node.getPosition(), "Undeclared type '" + node.getName() + "'");
         }
         return null;

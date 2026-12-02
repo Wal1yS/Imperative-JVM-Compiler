@@ -1,6 +1,7 @@
 package ru.innopolis;
 
 import ru.innopolis.codegen.JVMCodeGenerator;
+import ru.innopolis.lexer.LexicalException;
 import ru.innopolis.lexer.Scanner;
 import ru.innopolis.parser.Parser;
 import ru.innopolis.runtime.BytecodeClassLoader;
@@ -90,6 +91,67 @@ public final class BytecodeTestRunner {
             }
         }
         System.out.println("[PASS] Typed arrays, aliases and checked boolean conversions");
+
+        checkLexicalError("routine main() is print 42 @ end", "Unexpected character '@' at line 1:28");
+        checkLexicalError("routine main() is end\r\n  \"unfinished\r\n", "Unterminated string at line 2:3");
+        checkLexicalError("routine main() is end\r\n  /* unfinished\r\n", "Unterminated block comment at line 2:3");
+        System.out.println("[PASS] Lexical errors stop compilation at their source location");
+
+        checkOutput("""
+                type T is integer
+                type Number is integer
+                routine echo(value: T): T
+                routine main() is
+                    var x: T is 42
+                    var T is true
+                    print echo(x), T
+                    if T then
+                        var before: Number is 7
+                        type Number is boolean
+                        var after: Number is false
+                        print before, after
+                    end
+                end
+                routine echo(value: T): T => value
+                """, "42true\n7false");
+        System.out.println("[PASS] Type references retain their binding when names are shadowed");
+
+        checkOutput("""
+                type T is integer
+                routine echo(T: integer): T => T
+                routine main() is print echo(42) end
+                """, "42");
+        System.out.println("[PASS] A parameter can share the return type's name");
+
+        checkOutput("""
+                type T is integer
+                routine build(T: integer): array [T] T
+                routine direct(n: integer): array [n] integer is
+                    var values: array [n] integer
+                    return values
+                end
+                routine main() is
+                    var first is direct(3)
+                    var second is build(4)
+                    print first.size, " ", second.size
+                end
+                routine build(T: integer): array [T] T is
+                    var values: array [T] integer
+                    return values
+                end
+                """, "3 4");
+        System.out.println("[PASS] Array return sizes can refer to routine parameters");
+    }
+
+    private static void checkLexicalError(String source, String expected) {
+        try {
+            new Scanner(source).scanTokens();
+            throw new AssertionError("Expected lexical error: " + expected);
+        } catch (LexicalException error) {
+            if (!expected.equals(error.getMessage())) {
+                throw new AssertionError("Expected " + expected + ", got " + error.getMessage(), error);
+            }
+        }
     }
 
     private static void checkOutput(String source, String expected) throws Exception {

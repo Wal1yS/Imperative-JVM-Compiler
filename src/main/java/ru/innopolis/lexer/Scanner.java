@@ -56,9 +56,13 @@ public class Scanner {
     }
 
     private char step(){
-        char character = code.charAt(current);
-        current += 1;
-        column += 1;
+        char character = code.charAt(current++);
+        if (character == '\n') {
+            line++;
+            column = 1;
+        } else {
+            column++;
+        }
         return character;
     }
 
@@ -73,11 +77,8 @@ public class Scanner {
     }
 
     private boolean match(char expected) {
-        if (isAtEnd()) return false;
-        if (code.charAt(current) != expected) return false;
-
-        current += 1;
-        column += 1;
+        if (isAtEnd() || peek() != expected) return false;
+        step();
         return true;
     }
 
@@ -98,10 +99,10 @@ public class Scanner {
     }
 
     private void scanToken() {
+        int tokenLine = line;
         char c = step();
         switch (c) {
-            case ' ': case '\r': case '\t': break;
-            case '\n': line++; column = 1; break;
+            case ' ': case '\r': case '\t': case '\n': break;
 
             case '+': addToken(TokenType.PLUS); break;
             case '-': addToken(TokenType.MINUS); break;
@@ -126,20 +127,7 @@ public class Scanner {
                 } else if (match('/')) {
                     while (peek() != '\n' && !isAtEnd()) step();
                 } else if (match('*')) {
-                    while (!isAtEnd()) {
-                        if (peek() == '\n') {
-                            line++;
-                            column = 1;
-                        }
-
-                        if (peek() == '*' && peekNext() == '/') {
-                            step();
-                            step();
-                            break;
-                        }
-
-                        step();
-                    }
+                    skipBlockComment(tokenLine);
                 } else {
                     addToken(TokenType.DIV);
                 }
@@ -147,16 +135,11 @@ public class Scanner {
 
             case '"':
                 while (peek() != '"' && !isAtEnd()) {
-                    if (peek() == '\n') {
-                        line++;
-                        column = 1;
-                    }
                     step();
                 }
 
                 if (isAtEnd()) {
-                    System.err.println("Lexical error: Unterminated string at line " + line);
-                    return;
+                    throw new LexicalException("Unterminated string", tokenLine, startColumn);
                 }
 
                 step();
@@ -196,12 +179,19 @@ public class Scanner {
                         tokens.add(new OperatorToken(type, span));
                     }
                 } else {
-                    System.err.println("Lexical error: Unexpected character '" + c +
-                            "' at line " + line + ":" + startColumn);
+                    throw new LexicalException("Unexpected character '" + c + "'", tokenLine, startColumn);
                 }
                 break;
         }
     }
+
+    private void skipBlockComment(int openingLine) {
+        while (!isAtEnd()) {
+            if (step() == '*' && match('/')) return;
+        }
+        throw new LexicalException("Unterminated block comment", openingLine, startColumn);
+    }
+
     private boolean isDigit(char c) {
         return c >= '0' && c <= '9';
     }
