@@ -30,6 +30,7 @@ import java.util.List;
  */
 public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
     private final SemanticContext context;
+    private boolean resolvingReturnType;
 
     public DeclarationAndScopeChecker(SemanticContext context) {
         this.context = context;
@@ -137,7 +138,12 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             }
         }
         if (node.getReturnType() != null) {
-            node.getReturnType().accept(this, scope);
+            resolvingReturnType = true;
+            try {
+                node.getReturnType().accept(this, routineScope);
+            } finally {
+                resolvingReturnType = false;
+            }
         }
 
         if (node.getBody() != null) {
@@ -334,7 +340,12 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
 
     @Override
     public Void visit(NamedTypeNode node, IScope scope) {
-        if (scope.resolve(node.getName()) instanceof TypeSymbol type) {
+        Symbol symbol = scope.resolve(node.getName());
+        // A return type can use a parameter in an array bound and a global type with the same name.
+        if (resolvingReturnType && symbol instanceof ParameterSymbol) {
+            symbol = context.getGlobalScope().resolve(node.getName());
+        }
+        if (symbol instanceof TypeSymbol type) {
             context.putResolvedType(node, type);
         } else {
             context.addError(node.getPosition(), "Undeclared type '" + node.getName() + "'");

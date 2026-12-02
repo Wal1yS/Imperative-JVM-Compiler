@@ -122,6 +122,25 @@ public final class BytecodeTestRunner {
                 routine main() is print echo(42) end
                 """, "42");
         System.out.println("[PASS] A parameter can share the return type's name");
+
+        checkOutput("""
+                type T is integer
+                routine build(T: integer): array [T] T
+                routine direct(n: integer): array [n] integer is
+                    var values: array [n] integer
+                    return values
+                end
+                routine main() is
+                    var first is direct(3)
+                    var second is build(4)
+                    print first.size, " ", second.size
+                end
+                routine build(T: integer): array [T] T is
+                    var values: array [T] integer
+                    return values
+                end
+                """, "3 4");
+        System.out.println("[PASS] Array return sizes can refer to routine parameters");
     }
 
     private static void checkLexicalError(String source, String expected) {
