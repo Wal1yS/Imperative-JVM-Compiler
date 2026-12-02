@@ -15,6 +15,7 @@ import ru.innopolis.semantic.visitor.BaseASTVisitor;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static ru.innopolis.semantic.type.PrimitiveType.*;
 
@@ -125,19 +126,73 @@ public class TypeChecker extends BaseASTVisitor<Type, IScope> {
     private void checkForwardSignature(RoutineDeclarationNode full, RoutineDeclarationNode forward,
                                        List<Type> paramTypes, Type returnType, IScope scope) {
         if (forward.getParameters().size() != full.getParameters().size()) return;
+        Map<Symbol, Integer> parameterPositions = new HashMap<>();
+        for (int i = 0; i < paramTypes.size(); i++) {
+            parameterPositions.put(context.getDeclaredSymbol(forward.getParameters().get(i)), i);
+            parameterPositions.put(context.getDeclaredSymbol(full.getParameters().get(i)), i);
+        }
         for (int i = 0; i < paramTypes.size(); i++) {
             Type expected = resolver.resolve(forward.getParameters().get(i).getType(), scope);
             if (!TypeSystem.sameType(expected, paramTypes.get(i))) {
                 context.addError(full.getParameters().get(i).getPosition(), "Parameter " + (i + 1) + " of routine '"
                         + full.getName() + "' has type " + paramTypes.get(i)
                         + ", but its forward declaration says " + expected);
+            } else if (!sameArrayBounds(expected, paramTypes.get(i), parameterPositions)) {
+                context.addError(full.getParameters().get(i).getPosition(), "Parameter " + (i + 1) + " of routine '"
+                        + full.getName() + "' has an array bound that differs from its forward declaration");
             }
         }
         Type expectedReturn = resolver.resolve(forward.getReturnType(), scope);
         if (!TypeSystem.sameType(expectedReturn, returnType)) {
             context.addError(full.getPosition(), "Routine '" + full.getName() + "' returns " + returnType
                     + ", but its forward declaration says " + expectedReturn);
+        } else if (!sameArrayBounds(expectedReturn, returnType, parameterPositions)) {
+            context.addError(full.getReturnType().getPosition(), "Return type of routine '" + full.getName()
+                    + "' has an array bound that differs from its forward declaration");
         }
+    }
+
+    private boolean sameArrayBounds(Type declared, Type defined, Map<Symbol, Integer> positions) {
+        while (declared instanceof ArrayType left && defined instanceof ArrayType right) {
+            if (left.isSized() && left.getSize() == null
+                    && !Objects.equals(boundKey(left.getSizeExpression(), positions),
+                                       boundKey(right.getSizeExpression(), positions))) {
+                return false;
+            }
+            declared = left.getElementType();
+            defined = right.getElementType();
+        }
+        return true;
+    }
+
+    // Parameter names are local to each declaration. Compare their binding by position.
+    private Object boundKey(Expression expression, Map<Symbol, Integer> positions) {
+        return switch (expression) {
+            case null -> null;
+            case VariableReferenceNode ref -> {
+                Symbol symbol = context.getResolvedSymbol(ref);
+                Integer position = positions.get(symbol);
+                yield position == null ? symbol : List.of(VariableReferenceNode.class, position);
+            }
+            case IntLiteralNode literal -> literal.getValue();
+            case RealLiteralNode literal -> literal.getValue();
+            case BoolLiteralNode literal -> literal.getValue();
+            case StringLiteralNode literal -> literal.getValue();
+            case UnaryExpressionNode unary ->
+                    List.of(unary.getOperator(), boundKey(unary.getOperand(), positions));
+            case BinaryExpressionNode binary ->
+                    List.of(binary.getOperator(), boundKey(binary.getLeft(), positions),
+                            boundKey(binary.getRight(), positions));
+            case CastExpressionNode cast ->
+                    List.of(CastExpressionNode.class, context.getExpressionType(cast), boundKey(cast.getExpression(), positions));
+            case RoutineCallExpressionNode call ->
+                    List.of(call.getRoutineName(), call.getArguments().stream().map(arg -> boundKey(arg, positions)).toList());
+            case ArrayAccessNode access ->
+                    List.of(ArrayAccessNode.class, boundKey(access.getArray(), positions), boundKey(access.getIndex(), positions));
+            case RecordAccessNode access ->
+                    List.of(RecordAccessNode.class, boundKey(access.getRecord(), positions), access.getFieldName());
+            default -> throw new IllegalArgumentException("Unsupported array bound expression: " + expression.getClass());
+        };
     }
 
     private static boolean definitelyReturns(BodyNode body) {
