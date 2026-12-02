@@ -116,13 +116,8 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             return null;
         }
 
-        if (node.isForwardDeclaration()) {
-            // Forward declarations have no body to traverse
-            return null;
-        }
-
-        RoutineSymbol rSym = (RoutineSymbol) scope.findInScope(node.getName());
-        if (rSym != null && rSym.isForward()) {
+        if (!(context.getDeclaredSymbol(node) instanceof RoutineSymbol rSym)) return null;
+        if (!node.isForwardDeclaration() && rSym.isForward()) {
             rSym.setForward(false);
             rSym.setDefined(true);
         }
@@ -135,11 +130,14 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             if (routineScope.findInScope(param.getName()) != null) {
                 context.addError(param.getPosition(), "Duplicate parameter name '" + param.getName() + "' in routine '" + node.getName() + "'");
             } else {
+                param.accept(this, routineScope);
                 ParameterSymbol paramSym = new ParameterSymbol(param.getName(), param.getPosition(), param.getType());
                 routineScope.define(paramSym);
                 context.putDeclaredSymbol(param, paramSym);
-                param.accept(this, routineScope);
             }
+        }
+        if (node.getReturnType() != null) {
+            node.getReturnType().accept(this, routineScope);
         }
 
         if (node.getBody() != null) {
@@ -336,8 +334,9 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
 
     @Override
     public Void visit(NamedTypeNode node, IScope scope) {
-        Symbol sym = scope.resolve(node.getName());
-        if (sym == null || !(sym instanceof TypeSymbol)) {
+        if (scope.resolve(node.getName()) instanceof TypeSymbol type) {
+            context.putResolvedType(node, type);
+        } else {
             context.addError(node.getPosition(), "Undeclared type '" + node.getName() + "'");
         }
         return null;

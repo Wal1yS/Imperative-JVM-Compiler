@@ -9,7 +9,6 @@ import ru.innopolis.ast.type.PrimitiveTypeNode;
 import ru.innopolis.ast.type.RecordTypeNode;
 import ru.innopolis.semantic.context.SemanticContext;
 import ru.innopolis.semantic.scope.IScope;
-import ru.innopolis.semantic.symbol.Symbol;
 import ru.innopolis.semantic.symbol.TypeSymbol;
 
 import java.util.HashMap;
@@ -51,6 +50,21 @@ public class TypeResolver {
         return result;
     }
 
+    public Type resolveVariableType(VariableDeclarationNode node, IScope scope) {
+        Type declared = resolve(node.getType(), scope);
+        int dimension = 1;
+        for (Type component = declared; component instanceof ArrayType array; component = array.getElementType()) {
+            if (!array.isSized()) {
+                String size = dimension == 1 ? "an array size" : "an array size for dimension " + dimension;
+                context.addError(node.getPosition(), "Variable '" + node.getName() + "' needs " + size
+                        + ": sizeless 'array T' is allowed only for parameters and return types");
+                return ErrorType.INSTANCE;
+            }
+            dimension++;
+        }
+        return declared;
+    }
+
     public Type resolveSymbol(TypeSymbol symbol, IScope scope) {
         Type cached = namedTypes.get(symbol);
         if (cached != null) return cached;
@@ -88,11 +102,8 @@ public class TypeResolver {
     }
 
     private Type resolveNamed(NamedTypeNode node, IScope scope) {
-        Symbol sym = scope.resolve(node.getName());
-        if (!(sym instanceof TypeSymbol typeSym)) {
-            return ErrorType.INSTANCE;
-        }
-        return resolveSymbol(typeSym, scope);
+        TypeSymbol symbol = context.getResolvedType(node);
+        return symbol == null ? ErrorType.INSTANCE : resolveSymbol(symbol, scope);
     }
 
     private Type resolveArray(ArrayTypeNode node, IScope scope) {
@@ -123,7 +134,7 @@ public class TypeResolver {
             Type fieldType;
             Type initializer = field.getInitializer() == null ? null : expressionTyper.apply(field.getInitializer(), fieldScope);
             if (field.getType() != null) {
-                fieldType = resolve(field.getType(), fieldScope);
+                fieldType = resolveVariableType(field, fieldScope);
                 if (initializer != null && !TypeSystem.isAssignable(fieldType, initializer)) {
                     context.addError(field.getPosition(), "Cannot initialize field '" + field.getName()
                             + "' of type " + fieldType + " with " + initializer);

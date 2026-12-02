@@ -1,6 +1,7 @@
 package ru.innopolis.semantic.context;
 
 import ru.innopolis.ast.ASTNode;
+import ru.innopolis.ast.type.NamedTypeNode;
 import ru.innopolis.ast.type.RecordTypeNode;
 import ru.innopolis.semantic.type.RecordType;
 import ru.innopolis.ast.expression.Expression;
@@ -11,6 +12,7 @@ import ru.innopolis.semantic.scope.GlobalScope;
 import ru.innopolis.semantic.scope.IScope;
 import ru.innopolis.semantic.symbol.RoutineSymbol;
 import ru.innopolis.semantic.symbol.Symbol;
+import ru.innopolis.semantic.symbol.TypeSymbol;
 import ru.innopolis.semantic.type.Type;
 
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ public class SemanticContext {
     private final List<SemanticError> errors = new ArrayList<>();
     private final Map<ASTNode, IScope> nodeScopes = new HashMap<>();
     private final Map<VariableReferenceNode, Symbol> resolvedSymbols = new HashMap<>();
+    private final Map<NamedTypeNode, TypeSymbol> resolvedTypes = new HashMap<>();
     private final Map<RoutineCallExpressionNode, RoutineSymbol> resolvedRoutines = new HashMap<>();
     private final Map<ASTNode, Symbol> declaredSymbols = new HashMap<>();
     private final Map<Expression, Type> expressionTypes = new HashMap<>();
@@ -73,6 +76,14 @@ public class SemanticContext {
 
     public Symbol getResolvedSymbol(VariableReferenceNode node) {
         return resolvedSymbols.get(node);
+    }
+
+    public void putResolvedType(NamedTypeNode node, TypeSymbol symbol) {
+        resolvedTypes.put(node, symbol);
+    }
+
+    public TypeSymbol getResolvedType(NamedTypeNode node) {
+        return resolvedTypes.get(node);
     }
 
     public void putResolvedRoutine(RoutineCallExpressionNode node, RoutineSymbol routine) {
