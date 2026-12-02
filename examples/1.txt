@@ -1,13 +1,5 @@
 routine main() is
-    var greeting: string is "Hello, Compilers Team!"
-    var version: integer is 1
-
-    /*
-    1. 1 line
-    2. 2 line
-    3. 3 line
-    4. 4 line
-    5. 5 line
-    */
-    print greeting, " Project version: ", version
+    var a: array [3] integer
+    a[1] := 2 * 3 + 1
+    print a[1]
 end
