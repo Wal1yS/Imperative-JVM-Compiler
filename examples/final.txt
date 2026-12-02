@@ -1,0 +1,56 @@
+type Item is record
+    var name: string
+    var unitPrice: integer
+    var quantity: integer
+end
+
+type Inventory is array [3] Item
+
+routine stockValue(item: Item): integer => item.unitPrice * item.quantity
+
+routine sum(values: array [] integer): integer is
+    var total is 0
+    var i is 0
+    while i < values.size loop
+        total := total + values[i]
+        i := i + 1
+    end
+    return total
+end
+
+routine printReport(items: array [] Item)
+
+routine main() is
+    var items: Inventory
+    items[0].name := "Notebook"
+    items[0].unitPrice := 4
+    items[0].quantity := 5
+    items[1].name := "Marker"
+    items[1].unitPrice := 3
+    items[1].quantity := 1
+    items[2].name := "Folder"
+    items[2].unitPrice := 6
+    items[2].quantity := 3
+    printReport(items)
+end
+
+routine printReport(items: array [] Item) is
+    var values: array [items.size] integer
+    var reorderPoint is 1 + 1
+
+    for i in 0 .. items.size - 1 loop
+        values[i] := stockValue(items[i])
+    end
+
+    for item in items loop
+        if item.quantity < reorderPoint then
+            print item.name, ": reorder"
+        else
+            print item.name, ": in stock"
+        end
+    end
+
+    var total is sum(values)
+    print "Total stock value: ", total
+    print "Average stock value: ", (total as real) / (values.size as real)
+end
