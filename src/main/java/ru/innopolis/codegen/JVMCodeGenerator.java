@@ -43,6 +43,8 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     private final Map<RecordType, List<Symbol>> constructorParameters = new HashMap<>();
     private final Map<Symbol, RecordType> constructorFields = new HashMap<>();
 
+    private final List<Integer> returnDimensionSlots = new ArrayList<>();
+
     private ClassWriter newClassWriter(CodegenContext context) {
         String recordPrefix = context.getProgramClassName() + "$Record_";
         return new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
@@ -232,6 +234,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitCode();
         context.setCurrentMethodVisitor(mv);
 
+        context.setLocalIndexManager(new LocalVariableIndexManager());
         for (VariableDeclarationNode varDecl : globalVars) {
             Symbol sym = context.getSemanticContext().getDeclaredSymbol(varDecl);
             Type type = context.getSymbolType(sym); // Why
@@ -248,6 +251,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
+        context.setLocalIndexManager(null);
         context.setCurrentMethodVisitor(null);
     }
 
@@ -308,11 +312,29 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
             slotManager.allocateSlot(sym, type);
         }
 
+        // Capture the declared shape once, before the routine body can change its inputs.
+        returnDimensionSlots.clear();
+        Type result = context.getSymbolType(context.getSemanticContext().getDeclaredSymbol(node));
+        while (result instanceof ArrayType dimension) {
+            int slot = -1;
+            if (dimension.isSized()) {
+                emitDimension(dimension, context);
+                slot = slotManager.allocateTemporarySlot(PrimitiveType.INTEGER);
+                mv.visitVarInsn(Opcodes.ISTORE, slot);
+            }
+            returnDimensionSlots.add(slot);
+            result = dimension.getElementType();
+        }
+
+        while (!returnDimensionSlots.isEmpty() && returnDimensionSlots.getLast() < 0) {
+            returnDimensionSlots.removeLast();
+        }
+
         // Generate routine body
         if (node.getExpressionBody() != null) {
             node.getExpressionBody().accept(this, context);
             Type retType = context.getExpressionType(node.getExpressionBody());
-            emitReturnInsn(retType, mv);
+            emitReturnInsn(retType, context);
         } else if (node.getBody() != null) {
             node.getBody().accept(this, context);
             // Ensure void routines always end with RETURN instruction
@@ -632,7 +654,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         if (node.getValue() != null) {
             node.getValue().accept(this, context);
             Type retType = context.getExpressionType(node.getValue());
-            emitReturnInsn(retType, mv);
+            emitReturnInsn(retType, context);
         } else {
             mv.visitInsn(Opcodes.RETURN);
         }
@@ -919,8 +941,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         int dimensions = 0;
         Type element = array;
         while (element instanceof ArrayType dimension && dimension.isSized()) {
-            if (dimension.getSize() != null) emitIntConstant(dimension.getSize(), mv);
-            else dimension.getSizeExpression().accept(this, context);
+            emitDimension(dimension, context);
             dimensions++;
             element = dimension.getElementType();
         }
@@ -935,6 +956,85 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         } else {
             mv.visitTypeInsn(Opcodes.ANEWARRAY, JVMTypeMapper.toInternalName(element, context.getProgramClassName()));
         }
+        if (element == PrimitiveType.STRING) fillStrings(dimensions, context);
+    }
+
+    private void emitDimension(ArrayType dimension, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        if (dimension.getSize() != null) {
+            emitIntConstant(dimension.getSize(), mv);
+            return;
+        }
+        dimension.getSizeExpression().accept(this, context);
+        Label positive = new Label();
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitJumpInsn(Opcodes.IFGT, positive);
+        emitArrayError("Array size must be positive", mv);
+        mv.visitLabel(positive);
+    }
+
+    private void emitArrayError(String message, MethodVisitor mv) {
+        mv.visitTypeInsn(Opcodes.NEW, "java/lang/IllegalArgumentException");
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitLdcInsn(message);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/IllegalArgumentException", "<init>",
+                "(Ljava/lang/String;)V", false);
+        mv.visitInsn(Opcodes.ATHROW);
+    }
+
+    private void fillStrings(int dimensions, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        if (dimensions == 1) {
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitLdcInsn("");
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/Arrays", "fill",
+                    "([Ljava/lang/Object;Ljava/lang/Object;)V", false);
+        } else {
+            forEachRow(context, () -> fillStrings(dimensions - 1, context));
+        }
+    }
+
+    private void checkReturnDimension(int depth, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        int slot = returnDimensionSlots.get(depth);
+        if (slot >= 0) {
+            Label matches = new Label();
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitInsn(Opcodes.ARRAYLENGTH);
+            mv.visitVarInsn(Opcodes.ILOAD, slot);
+            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, matches);
+            emitArrayError("Return array size mismatch at dimension " + (depth + 1), mv);
+            mv.visitLabel(matches);
+        }
+        if (depth + 1 < returnDimensionSlots.size()) {
+            forEachRow(context, () -> checkReturnDimension(depth + 1, context));
+        }
+    }
+
+    // Visit each row on the operand stack, preserving the original array reference.
+    private void forEachRow(CodegenContext context, Runnable emitRowBody) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
+        LocalVariableIndexManager locals = context.getLocalIndexManager();
+        locals.enterScope();
+        int index = locals.allocateTemporarySlot(PrimitiveType.INTEGER);
+        mv.visitInsn(Opcodes.ICONST_0);
+        mv.visitVarInsn(Opcodes.ISTORE, index);
+        Label loop = new Label();
+        Label end = new Label();
+        mv.visitLabel(loop);
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitInsn(Opcodes.ARRAYLENGTH);
+        mv.visitVarInsn(Opcodes.ILOAD, index);
+        mv.visitJumpInsn(Opcodes.IF_ICMPLE, end);
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitVarInsn(Opcodes.ILOAD, index);
+        mv.visitInsn(Opcodes.AALOAD);
+        emitRowBody.run();
+        mv.visitInsn(Opcodes.POP);
+        mv.visitIincInsn(index, 1);
+        mv.visitJumpInsn(Opcodes.GOTO, loop);
+        mv.visitLabel(end);
+        locals.exitScope();
     }
 
     private void emitLoadInsn(Type type, int slot, MethodVisitor mv) {
@@ -957,7 +1057,8 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
-    private void emitReturnInsn(Type type, MethodVisitor mv) {
+    private void emitReturnInsn(Type type, CodegenContext context) {
+        MethodVisitor mv = context.getCurrentMethodVisitor();
         if (type == null || type instanceof VoidType) {
             mv.visitInsn(Opcodes.RETURN);
         } else if (type == PrimitiveType.INTEGER || type == PrimitiveType.BOOLEAN) {
@@ -965,6 +1066,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         } else if (type == PrimitiveType.REAL) {
             mv.visitInsn(Opcodes.DRETURN);
         } else {
+            if (!returnDimensionSlots.isEmpty()) checkReturnDimension(0, context);
             mv.visitInsn(Opcodes.ARETURN);
         }
     }
