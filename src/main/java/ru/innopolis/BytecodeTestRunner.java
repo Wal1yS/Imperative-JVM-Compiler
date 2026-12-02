@@ -142,6 +142,15 @@ public final class BytecodeTestRunner {
                 """, "3 4");
         System.out.println("[PASS] Array return sizes can refer to routine parameters");
         checkOutput("""
+                routine echo(n: integer, a: array [n + 1] integer): array [n + 1] integer
+                routine main() is
+                    var source: array [3] integer
+                    var result is echo(2, source)
+                    print result.size
+                end
+                routine echo(count: integer, values: array [count + 1] integer): array [count + 1] integer => values
+                """, "3");
+        checkOutput("""
                 type T is integer
                 var grid: array [2] array [3] string
                 routine echo(T: integer, x: T): T => x

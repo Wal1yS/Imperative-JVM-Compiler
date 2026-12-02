@@ -96,6 +96,20 @@ public class SemanticTestRunner {
                 "routine main() is for i in 1 .. 10 loop i := 2 end end",
                 "Cannot assign to read-only loop variable 'i'");
 
+        testExpectError("Forward declaration with a different array parameter bound", """
+                routine take(n: integer, m: integer, a: array [n] integer)
+                routine main() is end
+                routine take(n: integer, m: integer, a: array [m] integer) is end
+                """, "Parameter 3 of routine 'take' has an array bound that differs");
+        testExpectError("Forward declaration with a different nested result bound", """
+                routine build(n: integer): array [2] array [n] integer
+                routine main() is end
+                routine build(n: integer): array [2] array [n + 1] integer is
+                    var a: array [2] array [n + 1] integer
+                    return a
+                end
+                """, "Return type of routine 'build' has an array bound that differs");
+
         // Negative 7: Unfulfilled forward declaration (Vitebsk Check 8)
         testExpectError("Unfulfilled forward declaration",
                 "routine helper(x: integer): integer\n routine main() is end",
