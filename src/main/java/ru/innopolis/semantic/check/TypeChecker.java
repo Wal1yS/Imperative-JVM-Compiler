@@ -52,14 +52,7 @@ public class TypeChecker extends BaseASTVisitor<Type, IScope> {
 
     @Override
     public Type visit(VariableDeclarationNode node, IScope scope) {
-        Type declared = null;
-        if (node.getType() != null) {
-            declared = resolver.resolve(node.getType(), scope);
-            if (declared instanceof ArrayType array && !array.isSized()) {
-                context.addError(node.getPosition(), "Variable '" + node.getName()
-                        + "' needs an array size: sizeless 'array T' is allowed only for parameters and return types");
-            }
-        }
+        Type declared = node.getType() != null ? resolver.resolveVariableType(node, scope) : null;
 
         Type init = node.getInitializer() != null ? valueType(node.getInitializer(), scope) : null;
         if (declared != null && init != null && !TypeSystem.isAssignable(declared, init)) {

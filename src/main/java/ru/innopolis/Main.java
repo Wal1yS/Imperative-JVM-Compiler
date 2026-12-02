@@ -6,6 +6,7 @@ import ru.innopolis.codegen.BytecodePrinter;
 import ru.innopolis.codegen.JVMCodeGenerator;
 import ru.innopolis.runtime.BytecodeClassLoader;
 import ru.innopolis.runtime.ClassFileWriter;
+import ru.innopolis.lexer.LexicalException;
 import ru.innopolis.lexer.Scanner;
 import ru.innopolis.lexer.token.Token;
 import ru.innopolis.parser.Parser;
@@ -35,7 +36,7 @@ public class Main {
             System.err.println("Usage: Main [--compile | --run] <source-file>");
             return 2;
         }
-        String filePath = args.length == 0 ? "examples/1.txt" : args[input];
+        String filePath = args.length == 0 ? "examples/13.txt" : args[input];
 
         try {
             Path inputPath = Path.of(filePath);
@@ -147,6 +148,8 @@ public class Main {
             loader.runMain(className);
             System.out.println("--- JVM EXECUTION COMPLETED ---");
             return 0;
+        } catch (LexicalException e) {
+            System.err.println("Lexical error: " + e.getMessage());
         } catch (InvocationTargetException | ExceptionInInitializerError e) {
             System.err.println("Runtime error in compiled program: " + e.getCause());
         } catch (IOException e) {
