@@ -137,7 +137,7 @@ public class DeclarationAndScopeChecker extends BaseASTVisitor<Void, IScope> {
             }
         }
         if (node.getReturnType() != null) {
-            node.getReturnType().accept(this, routineScope);
+            node.getReturnType().accept(this, scope);
         }
 
         if (node.getBody() != null) {

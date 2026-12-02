@@ -115,6 +115,13 @@ public final class BytecodeTestRunner {
                 routine echo(value: T): T => value
                 """, "42true\n7false");
         System.out.println("[PASS] Type references retain their binding when names are shadowed");
+
+        checkOutput("""
+                type T is integer
+                routine echo(T: integer): T => T
+                routine main() is print echo(42) end
+                """, "42");
+        System.out.println("[PASS] A parameter can share the return type's name");
     }
 
     private static void checkLexicalError(String source, String expected) {
