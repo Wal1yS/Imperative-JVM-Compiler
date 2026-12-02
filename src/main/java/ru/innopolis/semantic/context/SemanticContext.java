@@ -30,6 +30,7 @@ public class SemanticContext {
     private final Map<RoutineCallExpressionNode, RoutineSymbol> resolvedRoutines = new HashMap<>();
     private final Map<ASTNode, Symbol> declaredSymbols = new HashMap<>();
     private final Map<Expression, Type> expressionTypes = new HashMap<>();
+    private final Map<Expression, Expression> expressionReplacements = new HashMap<>();
     private final Map<Symbol, Type> symbolTypes = new HashMap<>();
     private GlobalScope globalScope;
     private final Map<RecordType, RecordTypeNode> records = new LinkedHashMap<>();
@@ -108,6 +109,17 @@ public class SemanticContext {
 
     public Type getExpressionType(Expression node) {
         return expressionTypes.get(node);
+    }
+
+    public void recordExpressionReplacement(Expression original, Expression replacement) {
+        expressionReplacements.put(original, replacement);
+    }
+
+    // Resolved types retain the original expressions for bounds and record field defaults.
+    public Expression getOptimizedExpression(Expression expression) {
+        Expression next;
+        while ((next = expressionReplacements.get(expression)) != null) expression = next;
+        return expression;
     }
 
     public void putSymbolType(Symbol symbol, Type type) {

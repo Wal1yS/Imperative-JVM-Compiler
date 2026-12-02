@@ -341,6 +341,12 @@ public class Parser {
             return new UnaryExpressionNode(operator.getPosition(), operand, operator.getType());
         }
 
+        if (match(TokenType.LPAREN)) {
+            Expression expression = parseExpression();
+            consume(TokenType.RPAREN, "Expected ')' after expression");
+            return expression;
+        }
+
         if (match(TokenType.INT_LITERAL)) {
             IntToken token = (IntToken) previous();
             return new IntLiteralNode(token.getPosition(), token.getValue());
@@ -406,13 +412,7 @@ public class Parser {
     }
 
     public Expression parseSummand() {
-        Expression expr;
-        if (match(TokenType.LPAREN)) {
-            expr = parseExpression();
-            consume(TokenType.RPAREN, "Expected ')' after expression");
-        } else {
-            expr = parsePrimary();
-        }
+        Expression expr = parsePrimary();
 
         while (match(TokenType.AS)) {
             TypeNode type = parseType();

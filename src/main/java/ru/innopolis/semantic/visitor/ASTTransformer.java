@@ -75,6 +75,7 @@ public class ASTTransformer implements ASTVisitor<ASTNode, Void> {
             if (symbol != null) context.putDeclaredSymbol(replacement, symbol);
         }
         if (original instanceof Expression oldExpr && replacement instanceof Expression newExpr) {
+            context.recordExpressionReplacement(oldExpr, newExpr);
             var type = context.getExpressionType(oldExpr);
             if (type != null) context.putExpressionType(newExpr, type);
         }

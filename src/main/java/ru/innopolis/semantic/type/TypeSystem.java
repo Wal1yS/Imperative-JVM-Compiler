@@ -16,7 +16,7 @@ public final class TypeSystem {
         if (target.isError() || source.isError()) return true;
         if (target == source) return true;
         if (target instanceof ArrayType t && source instanceof ArrayType s) {
-            return sameType(t.getElementType(), s.getElementType())
+            return isAssignable(t.getElementType(), s.getElementType())
                     && (t.getSize() == null || s.getSize() == null || t.getSize().equals(s.getSize()));
         }
         return false;
