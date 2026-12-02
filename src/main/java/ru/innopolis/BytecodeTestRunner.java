@@ -164,13 +164,66 @@ public final class BytecodeTestRunner {
                 routine main() is build(3) end
                 """, "Return array size mismatch at dimension 1");
         checkArrayError("""
-                routine pass(n: integer, a: array [2] array [n] integer): array [2] array [n] integer => a
+                routine pass(n: integer, m: integer, a: array [2] array [m] integer): array [2] array [n] integer => a
                 routine caller(m: integer) is
                     var matrix: array [2] array [m] integer
-                    pass(4, matrix)
+                    pass(4, m, matrix)
                 end
                 routine main() is caller(3) end
                 """, "Return array size mismatch at dimension 2");
+        checkArrayError("""
+                routine take(n: integer, a: array [n] integer)
+                routine main() is
+                    var small: array [2] integer
+                    take(3, small)
+                end
+                routine take(n: integer, a: array [n] integer) is print a[0] end
+                """, "Argument 'a' array size mismatch at dimension 1");
+        checkArrayError("""
+                routine build(n: integer): array integer is
+                    var a: array [n] integer
+                    return a
+                end
+                routine main() is
+                    var destination: array [3] integer
+                    destination := build(2)
+                end
+                """, "Assignment array size mismatch at dimension 1");
+        checkArrayError("""
+                routine build(n: integer): array integer is
+                    var a: array [n] integer
+                    return a
+                end
+                routine main() is var destination: array [3] integer is build(2) end
+                """, "Initializer array size mismatch at dimension 1");
+        checkOutput("""
+                routine take(n: integer, a: array [n] integer) is print a.size end
+                routine check(n: integer) is
+                    var destination: array [n] integer
+                    var source: array [n] integer
+                    n := n + 1
+                    destination := source
+                    take(n - 1, destination)
+                end
+                routine main() is check(3) end
+                """, "3");
+        checkArrayError("""
+                routine check(n: integer) is
+                    type Box is record var values: array [n] integer end
+                    var box: Box
+                    var small: array [n - 1] integer
+                    box.values := small
+                end
+                routine main() is check(3) end
+                """, "Assignment array size mismatch at dimension 1");
+        checkArrayError("""
+                routine check(n: integer) is
+                    var matrix: array [2] array [n] integer
+                    var small: array [n - 1] integer
+                    matrix[0] := small
+                end
+                routine main() is check(3) end
+                """, "Assignment array size mismatch at dimension 1");
         System.out.println("[PASS] String defaults, signature type names and runtime array dimensions");
     }
 
