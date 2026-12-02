@@ -207,6 +207,14 @@ public class SemanticTestRunner {
                 "routine main() is var n is 1\n print n[0] end", "it is not an array");
         testExpectError("sizeless array variable",
                 "routine main() is var a: array integer end", "needs an array size");
+        testExpectError("missing inner array size",
+                "routine main() is var a: array [2] array integer\n print a[0].size end",
+                "Variable 'a' needs an array size for dimension 2");
+        testExpectError("missing array size in a record field through a type alias", """
+                type Row is array integer
+                type Matrix is record var cells: array [2] Row end
+                routine main() is var table: Matrix end
+                """, "Variable 'cells' needs an array size for dimension 2");
         testExpectError("non-positive array size",
                 "routine main() is var a: array [0] integer end", "Array size must be positive");
         testExpectError("non-integer array size",

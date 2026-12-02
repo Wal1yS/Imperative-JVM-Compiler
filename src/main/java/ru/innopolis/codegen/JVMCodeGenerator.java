@@ -234,7 +234,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
 
         for (VariableDeclarationNode varDecl : globalVars) {
             Symbol sym = context.getSemanticContext().getDeclaredSymbol(varDecl);
-            Type type = context.getSymbolType(sym);
+            Type type = context.getSymbolType(sym); // Why
             String desc = JVMTypeMapper.toDescriptor(type, context.getProgramClassName());
 
             if (varDecl.getInitializer() != null) {
