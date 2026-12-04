@@ -18,7 +18,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
-/** Folds checked constant expressions using the same evaluator as the static checks. */
 public class ConstantFoldingOptimizer extends ASTTransformer {
     private final Set<Symbol> initializedLocals = Collections.newSetFromMap(new IdentityHashMap<>());
 

@@ -9,7 +9,6 @@ import ru.innopolis.semantic.visitor.ASTTransformer;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Removes literal dead branches/loops and unreachable tails from an analyzed tree. */
 public class DeadCodeOptimizer extends ASTTransformer {
     public DeadCodeOptimizer(SemanticContext context) {
         super(context);

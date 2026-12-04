@@ -11,11 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * Rewrites an immutable, successfully analyzed AST and preserves annotations of replacements.
- * Unchanged nodes keep their identity. Only elements of a BodyNode may be removed or replaced
- * with another kind of item (in particular, an if may become a scoped BodyNode).
- */
 public class ASTTransformer implements ASTVisitor<ASTNode, Void> {
     protected final SemanticContext context;
 

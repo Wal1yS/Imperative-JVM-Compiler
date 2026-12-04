@@ -21,11 +21,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Removes unread and unwritten scalar locals with safely discardable initialization.
- * Calls, possible runtime errors and aggregate allocations are retained. Existing readCount
- * values are not used because earlier passes remove code.
- */
 public class UnusedVariableOptimizer extends ASTTransformer {
     private final Set<Symbol> reads = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Symbol> writes = Collections.newSetFromMap(new IdentityHashMap<>());

@@ -16,11 +16,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Shared compilation context for JVM bytecode generation.
- * Coordinates ClassWriter, MethodVisitor, slot management, symbol resolution, and class artifacts.
- * Part of Person 1 (Valerii Tiniakov) foundational infrastructure.
- */
 public class CodegenContext {
     private final String programClassName;
     private final SemanticContext semanticContext;

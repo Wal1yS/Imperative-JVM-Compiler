@@ -22,8 +22,8 @@ import java.util.List;
 /**
  * Pass 1: Declaration & Scope Checker.
  * Implements:
- * - Curator Check 1: Correct Keyword Usage (Return scope validation, nested routine prohibition)
- * - Curator Check 2: Declarations Before Usage, Duplicate Detection & Shadowing
+ * - Course Check 1: Correct Keyword Usage (Return scope validation, nested routine prohibition)
+ * - Course Check 2: Declarations Before Usage, Duplicate Detection & Shadowing
  * - Vitebsk Check 2: Explicit Entry Point (routine main() is ... end)
  * - Vitebsk Check 7: Read-Only 'for' Loop Variable (assignment prohibition)
  * - Vitebsk Check 8: Forward Routine Declarations Matching

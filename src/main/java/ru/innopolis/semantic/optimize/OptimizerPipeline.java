@@ -6,11 +6,6 @@ import ru.innopolis.semantic.context.SemanticContext;
 
 import java.util.Objects;
 
-/**
- * Constant folding, dead-code elimination and conservative unused-local removal.
- * Constant arithmetic and conversions use the shared evaluator, not a second set of type rules.
- * Accepts the result of SemanticAnalyzer; it does not replace the validation passes.
- */
 public final class OptimizerPipeline {
     private OptimizerPipeline() {
     }
@@ -22,7 +17,6 @@ public final class OptimizerPipeline {
         return AnalysisResult.success(program, analysis.getContext());
     }
 
-    /** Reuses semantic symbols/scopes and adds annotations for replacement nodes to the context. */
     public static ProgramNode optimize(ProgramNode program, SemanticContext context) {
         Objects.requireNonNull(context, "Semantic context is required");
         ProgramNode folded = new ConstantFoldingOptimizer(context).transformProgram(program);

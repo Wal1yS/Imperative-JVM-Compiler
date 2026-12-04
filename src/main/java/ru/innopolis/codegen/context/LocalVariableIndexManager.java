@@ -9,11 +9,6 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * Manages allocation and resolution of JVM local variable slots for a routine.
- * Handles parameters, local variables, and 64-bit slot sizing (real/double takes 2 slots).
- * Part of Person 1 (Valerii Tiniakov) foundational infrastructure.
- */
 public class LocalVariableIndexManager {
     private int nextSlotIndex = 0;
     private final Map<Symbol, Integer> symbolSlots = new HashMap<>();
@@ -27,11 +22,6 @@ public class LocalVariableIndexManager {
         this.nextSlotIndex = initialSlot;
     }
 
-    /**
-     * Allocates a local variable slot for the given symbol and type.
-     * If type is PrimitiveType.REAL (double), increments next slot by 2.
-     * Otherwise increments next slot by 1.
-     */
     public int allocateSlot(Symbol symbol, Type type) {
         if (symbolSlots.containsKey(symbol)) {
             return symbolSlots.get(symbol);
@@ -53,9 +43,6 @@ public class LocalVariableIndexManager {
         return slot;
     }
 
-    /**
-     * Gets the allocated slot for the given symbol.
-     */
     public int getSlot(Symbol symbol) {
         Integer slot = symbolSlots.get(symbol);
         if (slot == null) {

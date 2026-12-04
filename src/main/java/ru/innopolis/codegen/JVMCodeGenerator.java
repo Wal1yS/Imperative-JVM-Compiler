@@ -35,11 +35,6 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.IntConsumer;
 
-/**
- * JVM Bytecode Generator implementing ASTVisitor.
- * Generates valid JVM .class bytecode for programs, routines, and expressions.
- * Core Architecture & Expression Engine implemented by Person 1 (Valerii Tiniakov).
- */
 public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     private final Map<RecordType, List<Symbol>> constructorParameters = new HashMap<>();
     private final Map<Symbol, RecordType> constructorFields = new HashMap<>();
@@ -48,9 +43,11 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     private final Map<Symbol, List<Integer>> parameterDimensionSlots = new HashMap<>();
     private List<Integer> returnDimensionSlots = List.of();
 
+    /** Создаёт ASM ClassWriter с автоматическим расчётом кадров стека и максимального размера стека. */
     private ClassWriter newClassWriter(CodegenContext context) {
         String recordPrefix = context.getProgramClassName() + "$Record_";
         return new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
+            /** Определяет общий суперкласс, учитывая сгенерированные записи, которые загрузчик ASM ещё не видит. */
             @Override
             protected String getCommonSuperClass(String first, String second) {
                 // Generated records extend Object and are not yet available to ASM's loader.
@@ -60,6 +57,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         };
     }
 
+    /** Генерирует JVM-класс записи, его поля и конструктор, который заполняет поля. */
     private void generateRecord(RecordType record, RecordTypeNode declaration, CodegenContext context) {
         String program = context.getProgramClassName();
         String owner = JVMTypeMapper.toInternalName(record, program);
@@ -98,11 +96,13 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     }
 
     // Local record declarations may use enclosing variables in initializers or array bounds.
+    /** Собирает внешние переменные, которые нужно передать конструктору, включая зависимости вложенных записей. */
     private List<Symbol> recordParameters(RecordType record, CodegenContext context) {
         if (constructorParameters.containsKey(record)) return constructorParameters.get(record);
         Set<Symbol> parameters = new LinkedHashSet<>();
         var declaration = context.getSemanticContext().getRecords().get(record);
         BaseASTVisitor<Void, Void> references = new BaseASTVisitor<>() {
+            /** Добавляет неглобальную переменную, на которую ссылается выражение. */
             @Override
             public Void visit(VariableReferenceNode reference, Void unused) {
                 Symbol symbol = context.getResolvedSymbol(reference);
@@ -134,15 +134,13 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return result;
     }
 
+    /** Формирует JVM-дескриптор конструктора из типов его параметров. */
     private String constructorDescriptor(List<Symbol> parameters, CodegenContext context) {
         return JVMTypeMapper.toMethodDescriptor(parameters.stream().map(context::getSymbolType).toList(),
                 VoidType.INSTANCE, context.getProgramClassName());
     }
 
-    /**
-     * Compiles an AnalysisResult into a map of generated class bytecodes.
-     * Entry point for compiling a semantically verified program.
-     */
+    /** Принимает результат успешного семантического анализа и возвращает байткод каждого сгенерированного класса. */
     public static Map<String, byte[]> compile(AnalysisResult analysisResult, String programClassName) {
         if (!analysisResult.isSuccess()) {
             throw new IllegalArgumentException("Cannot generate bytecode for a program with semantic errors.");
@@ -154,10 +152,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return context.getGeneratedClasses();
     }
 
-    // =========================================================================
-    // 1. PROGRAM AND CLASS STRUCTURE GENERATION (Person 1)
-    // =========================================================================
-
+    /** Создаёт основной JVM-класс и запускает генерацию записей, глобальных переменных и подпрограмм. */
     @Override
     public Void visit(ProgramNode node, CodegenContext context) {
         ClassWriter cw = newClassWriter(context);
@@ -212,6 +207,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Добавляет конструктор основного класса, который вызывает конструктор Object. */
     private void generateDefaultConstructor(ClassWriter cw) {
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
         mv.visitCode();
@@ -222,6 +218,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitEnd();
     }
 
+    /** Регистрирует JVM-дескриптор подпрограммы по типам параметров и возвращаемого значения. */
     private void registerRoutineSignature(RoutineDeclarationNode routine, CodegenContext context) {
         if (routine.isForwardDeclaration()) return;
         List<Type> paramTypes = new ArrayList<>();
@@ -236,6 +233,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         context.registerRoutineDescriptor(routine.getName(), descriptor);
     }
 
+    /** Добавляет служебные статические поля для хранения динамических размеров глобального массива. */
     private void registerGlobalArrayDimensions(Symbol symbol, Type type, ClassWriter writer) {
         List<Integer> dynamicDimensions = new ArrayList<>();
         int depth = 0;
@@ -249,10 +247,12 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         if (!dynamicDimensions.isEmpty()) globalArrayDimensions.put(symbol, dynamicDimensions);
     }
 
+    /** Формирует имя служебного поля для заданного измерения глобального массива. */
     private String globalDimensionField(Symbol symbol, int depth) {
         return "$arraySize$" + symbol.getName() + "$" + depth;
     }
 
+    /** Генерирует статический инициализатор, который присваивает начальные значения глобальным переменным. */
     private void generateStaticInitializer(List<VariableDeclarationNode> globalVars, CodegenContext context) {
         if (globalVars.isEmpty()) return;
 
@@ -285,6 +285,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         context.setCurrentMethodVisitor(null);
     }
 
+    /** Сохраняет динамические размеры глобального массива и создаёт массив или проверяет его начальное значение. */
     private void emitGlobalArray(VariableDeclarationNode declaration, Symbol symbol, ArrayType type,
             CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -305,6 +306,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         locals.exitScope();
     }
 
+    /** Создаёт точку входа JVM, которая вызывает исходную подпрограмму main и отбрасывает её результат. */
     private void generateMainEntryPoint(CodegenContext context) {
         String mainDesc = context.getRoutineDescriptor("main");
         if (mainDesc == null) return; // Verified by Pass 1, but safe-check
@@ -331,10 +333,8 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitEnd();
     }
 
-    // =========================================================================
-    // 2. ROUTINE AND DECLARATION GENERATION (Person 1)
-    // =========================================================================
 
+    /** Генерирует JVM-метод подпрограммы, выделяет слоты параметров и сохраняет ожидаемые размеры массивов. */
     @Override
     public Void visit(RoutineDeclarationNode node, CodegenContext context) {
         if (node.isForwardDeclaration()) {
@@ -399,6 +399,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Выделяет слот локальной переменной и сохраняет в нём начальное значение или значение по умолчанию. */
     @Override
     public Void visit(VariableDeclarationNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -419,27 +420,27 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Пропускает объявление типа. Классы записей создаются при генерации программы. */
     @Override
     public Void visit(TypeDeclarationNode node, CodegenContext context) {
         // Record classes are emitted once from their resolved declarations.
         return null;
     }
 
+    /** Пропускает отдельный узел параметра. Слот параметра выделяется при генерации подпрограммы. */
     @Override
     public Void visit(ParameterNode node, CodegenContext context) {
         return null; // Handled during routine parameter binding
     }
 
-    // =========================================================================
-    // 3. EXPRESSION GENERATION (Person 1 Core Specialty)
-    // =========================================================================
-
+    /** Помещает целочисленный литерал в стек операндов. */
     @Override
     public Void visit(IntLiteralNode node, CodegenContext context) {
         emitIntConstant(node.getValue(), context.getCurrentMethodVisitor());
         return null;
     }
 
+    /** Помещает вещественный литерал в стек операндов как значение double. */
     @Override
     public Void visit(RealLiteralNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -454,6 +455,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Помещает в стек операндов 1 для true и 0 для false. */
     @Override
     public Void visit(BoolLiteralNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -461,18 +463,21 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Загружает строковый литерал из пула констант в стек операндов. */
     @Override
     public Void visit(StringLiteralNode node, CodegenContext context) {
         context.getCurrentMethodVisitor().visitLdcInsn(node.getValue());
         return null;
     }
 
+    /** Находит переменную по семантической привязке и загружает её значение. */
     @Override
     public Void visit(VariableReferenceNode node, CodegenContext context) {
         emitVariableLoad(context.getResolvedSymbol(node), context);
         return null;
     }
 
+    /** Загружает в стек значение глобальной переменной, поля текущей записи или локальной переменной. */
     private void emitVariableLoad(Symbol sym, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         Type type = context.getSymbolType(sym);
@@ -491,6 +496,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Вычисляет два операнда и генерирует арифметическую, логическую операцию или сравнение. */
     @Override
     public Void visit(BinaryExpressionNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -542,6 +548,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Выбирает инструкции сравнения по типу операндов и оставляет в стеке результат 0 или 1. */
     private void emitComparison(Expression left, Expression right, TokenType op, Type operandType,
                                 MethodVisitor mv, CodegenContext context) {
         left.accept(this, context);
@@ -599,6 +606,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitLabel(labelEnd);
     }
 
+    /** Вычисляет операнд и применяет унарный минус, логическое отрицание или унарный плюс. */
     @Override
     public Void visit(UnaryExpressionNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -620,6 +628,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Генерирует преобразование типов и проверяет, что при приведении целого к boolean значение равно 0 или 1. */
     @Override
     public Void visit(CastExpressionNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -656,6 +665,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Вычисляет аргументы слева направо и вызывает подпрограмму, оставляя её результат в стеке. */
     @Override
     public Void visit(RoutineCallExpressionNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -678,10 +688,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
-    // =========================================================================
-    // 4. STATEMENTS BASELINE (Person 1 baseline & hooks for Person 2 / Person 3)
-    // =========================================================================
-
+    /** Генерирует элементы блока по порядку и освобождает его локальные слоты после завершения. */
     @Override
     public Void visit(BodyNode node, CodegenContext context) {
         LocalVariableIndexManager slots = context.getLocalIndexManager();
@@ -697,6 +704,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Генерирует выход из подпрограммы с вычисленным значением или без него. */
     @Override
     public Void visit(ReturnStatementNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -710,6 +718,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Генерирует вызов как инструкцию и удаляет возвращённое значение из стека, если оно есть. */
     @Override
     public Void visit(RoutineCallStatementNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -727,6 +736,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Записывает значение в переменную, поле или элемент массива, проверяя размеры при присваивании массива. */
     @Override
     public Void visit(AssignmentNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -773,6 +783,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Генерирует условный переход между ветвями if и else. */
     @Override
     public Void visit(IfStatementNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -793,6 +804,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Генерирует цикл while с проверкой условия перед каждой итерацией. */
     @Override
     public Void visit(WhileLoopNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -810,6 +822,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Генерирует цикл for по включительному диапазону или по массиву, учитывая обратный порядок. */
     @Override
     public Void visit(ForLoopNode node, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
@@ -869,6 +882,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Загружает массив для перебора или вычисляет обе границы числового диапазона. */
     @Override
     public Void visit(RangeNode node, CodegenContext context) {
         node.getStart().accept(this, context);
@@ -878,6 +892,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Печатает значения выражений по порядку и добавляет один перевод строки. */
     @Override
     public Void visit(PrintStatementNode node, CodegenContext context) {
         // Print the arguments in order and terminate the statement with one newline.
@@ -894,10 +909,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
-    // =========================================================================
-    // 5. ARRAY ELEMENTS AND RECORD FIELDS
-    // =========================================================================
-
+    /** Вычисляет ссылку на массив и индекс, затем загружает элемент в стек. */
     @Override
     public Void visit(ArrayAccessNode node, CodegenContext context) {
         node.getArray().accept(this, context);
@@ -906,6 +918,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Загружает поле записи или длину массива при обращении к свойству size. */
     @Override
     public Void visit(RecordAccessNode node, CodegenContext context) {
         node.getRecord().accept(this, context);
@@ -917,41 +930,45 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return null;
     }
 
+    /** Подбирает инструкцию чтения или записи элемента массива по его JVM-типу. */
     private int arrayOpcode(Type element, int integerOpcode, CodegenContext context) {
         String descriptor = JVMTypeMapper.toDescriptor(element, context.getProgramClassName());
         return org.objectweb.asm.Type.getType(descriptor).getOpcode(integerOpcode);
     }
 
+    /** Генерирует чтение или запись поля с JVM-именем класса и дескриптором поля. */
     private void emitFieldAccess(RecordAccessNode field, int opcode, CodegenContext context) {
         String owner = JVMTypeMapper.toInternalName(context.getExpressionType(field.getRecord()), context.getProgramClassName());
         String descriptor = JVMTypeMapper.toDescriptor(context.getExpressionType(field), context.getProgramClassName());
         context.getCurrentMethodVisitor().visitFieldInsn(opcode, owner, field.getFieldName(), descriptor);
     }
 
+    /** Пропускает узел примитивного типа, который сам по себе не требует байткода. */
     @Override
     public Void visit(PrimitiveTypeNode node, CodegenContext context) {
         return null;
     }
 
+    /** Пропускает узел типа массива. Выделение массива выполняется там, где он создаётся. */
     @Override
     public Void visit(ArrayTypeNode node, CodegenContext context) {
         return null;
     }
 
+    /** Пропускает узел типа записи. Её класс генерируется при обработке программы. */
     @Override
     public Void visit(RecordTypeNode node, CodegenContext context) {
         return null;
     }
 
+    /** Пропускает ссылку на именованный тип. Генератор использует тип, разрешённый семантическим анализом. */
     @Override
     public Void visit(NamedTypeNode node, CodegenContext context) {
         return null;
     }
 
-    // =========================================================================
-    // 6. HELPER EMITTERS (Person 1)
-    // =========================================================================
 
+    /** Выбирает компактную JVM-инструкцию для загрузки целочисленной константы. */
     private void emitIntConstant(int val, MethodVisitor mv) {
         if (val >= -1 && val <= 5) {
             mv.visitInsn(switch (val) {
@@ -973,6 +990,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Помещает в стек значение по умолчанию для указанного типа, при необходимости создавая объект или массив. */
     private void emitDefaultValue(Type type, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         if (type == PrimitiveType.INTEGER || type == PrimitiveType.BOOLEAN) {
@@ -995,10 +1013,12 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Создаёт массив, вычисляя размеры из объявления типа. */
     private void emitNewArray(ArrayType array, CodegenContext context) {
         emitNewArray(array, List.of(), context);
     }
 
+    /** Выделяет массив по вычисленным или сохранённым размерам и заполняет строковые элементы и записи. */
     private void emitNewArray(ArrayType array, List<Integer> dimensionSlots, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         int dimensions = 0;
@@ -1025,6 +1045,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Загружает размер измерения, проверяя положительность размера, вычисляемого во время выполнения. */
     private void emitDimension(ArrayType dimension, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         if (dimension.getSize() != null) {
@@ -1039,6 +1060,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitLabel(positive);
     }
 
+    /** Генерирует байткод, который выбрасывает IllegalArgumentException с сообщением о массиве. */
     private void emitArrayError(String message, MethodVisitor mv) {
         mv.visitTypeInsn(Opcodes.NEW, "java/lang/IllegalArgumentException");
         mv.visitInsn(Opcodes.DUP);
@@ -1048,6 +1070,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitInsn(Opcodes.ATHROW);
     }
 
+    /** Заполняет все внутренние массивы пустыми строками или отдельными экземплярами записей. */
     private void fillReferenceArray(int dimensions, Type element, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         if (dimensions > 1) {
@@ -1067,11 +1090,13 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Вычисляет значение и проверяет заданные размеры массива без сверки с прежней длиной открытых измерений. */
     private void emitCheckedArrayValue(Type type, Runnable emitValue, IntConsumer emitExpectedDimension,
             String operation, CodegenContext context) {
         emitCheckedArrayValue(type, emitValue, emitExpectedDimension, false, operation, context);
     }
 
+    /** Вычисляет значение, сверяет размеры массива и при необходимости проверяет длину заменяемого подмассива. */
     private void emitCheckedArrayValue(Type type, Runnable emitValue, IntConsumer emitExpectedDimension,
             boolean preserveRowShape, String operation, CodegenContext context) {
         if (!(type instanceof ArrayType)) {
@@ -1087,6 +1112,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         locals.exitScope();
     }
 
+    /** Сохраняет ожидаемые размеры массива во временных слотах и возвращает их по порядку измерений. */
     private List<Integer> captureArrayDimensions(Type type, IntConsumer emitExpectedDimension, boolean preserveRowShape,
             CodegenContext context) {
         List<Integer> dimensions = new ArrayList<>();
@@ -1109,6 +1135,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         return dimensions;
     }
 
+    /** Загружает сохранённый размер параметра или глобальной переменной либо читает размер прежнего значения. */
     private void emitVariableDimension(Symbol symbol, int depth, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         List<Integer> parameterSlots = parameterDimensionSlots.get(symbol);
@@ -1121,6 +1148,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Помещает в стек найденный размер прежнего массива или 0, если подходящего подмассива нет. */
     private void emitPreviousDimension(int depth, Runnable loadPrevious, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         LocalVariableIndexManager locals = context.getLocalIndexManager();
@@ -1136,6 +1164,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         locals.exitScope();
     }
 
+    /** Ищет размер на нужной глубине, пропуская отсутствующие подмассивы. */
     private void findPreviousDimension(int depth, int length, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         Label absent = new Label();
@@ -1151,6 +1180,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         mv.visitLabel(absent);
     }
 
+    /** Сверяет длину массива с ожидаемым размером и рекурсивно проверяет вложенные измерения. */
     private void checkArrayDimensions(List<Integer> dimensions, int depth, String operation, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         int slot = dimensions.get(depth);
@@ -1171,10 +1201,12 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
     }
 
     // Visit each row on the operand stack, preserving the original array reference.
+    /** Генерирует обход всех подмассивов без досрочного выхода. */
     private void forEachRow(CodegenContext context, Runnable emitRowBody) {
         forEachRow(context, emitRowBody, -1);
     }
 
+    /** Генерирует обход подмассивов и может завершить его после нахождения положительной длины. */
     private void forEachRow(CodegenContext context, Runnable emitRowBody, int foundLengthSlot) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         forEachArrayIndex(context, index -> {
@@ -1186,6 +1218,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }, foundLengthSlot);
     }
 
+    /** Генерирует цикл по индексам массива с возможностью досрочного выхода. */
     private void forEachArrayIndex(CodegenContext context, IntConsumer emitBody, int foundLengthSlot) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         LocalVariableIndexManager locals = context.getLocalIndexManager();
@@ -1211,6 +1244,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         locals.exitScope();
     }
 
+    /** Загружает значение из локального слота инструкцией, подходящей его типу. */
     private void emitLoadInsn(Type type, int slot, MethodVisitor mv) {
         if (type == PrimitiveType.INTEGER || type == PrimitiveType.BOOLEAN) {
             mv.visitVarInsn(Opcodes.ILOAD, slot);
@@ -1221,6 +1255,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Сохраняет значение из стека в локальный слот инструкцией, подходящей его типу. */
     private void emitStoreInsn(Type type, int slot, MethodVisitor mv) {
         if (type == PrimitiveType.INTEGER || type == PrimitiveType.BOOLEAN) {
             mv.visitVarInsn(Opcodes.ISTORE, slot);
@@ -1231,6 +1266,7 @@ public class JVMCodeGenerator implements ASTVisitor<Void, CodegenContext> {
         }
     }
 
+    /** Генерирует инструкцию возврата по типу значения и проверяет размеры возвращаемого массива. */
     private void emitReturnInsn(Type type, CodegenContext context) {
         MethodVisitor mv = context.getCurrentMethodVisitor();
         if (type == null || type instanceof VoidType) {

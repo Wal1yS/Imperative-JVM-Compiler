@@ -38,7 +38,7 @@ Both modes write to `output/`. The report named after the input file contains th
 | --- | --- |
 | Types and variables | `integer`, `real`, `boolean`, `string`, named types, global and local `var` declarations, and inference from an initializer. Scalar conversions use explicit `as`, as in `total as real`. |
 | Expressions and output | Arithmetic, comparisons, Boolean operators, parentheses, routine calls, and `print` with comma-separated values. `print` adds one newline after the values. |
-| Arrays and records | Zero-based array indexing, runtime lengths such as `array [items.size] integer`, read-only `.size`, and field access with `.`. Array and record assignments copy references. Elements of a new record array are null until populated. |
+| Arrays and records | Zero-based array indexing, runtime lengths such as `array [items.size] integer`, read-only `.size`, and field access with `.`. Array and record assignments copy references. New string arrays contain empty strings. Each element of a new record array is initialized as a separate record. |
 | Control flow | `if … then … else … end`, `while … loop … end`, inclusive integer `for i in low .. high loop`, and array-element `for item in items loop`. Both `for` forms support `reverse` and have read-only loop bindings. |
 | Routines | Global routines with typed parameters, optional return types, block bodies, `=>` expression bodies, and forward declarations followed by matching definitions. Each program requires a parameterless `main()`. |
 
@@ -213,7 +213,6 @@ After `mvn compile`, run the standalone test suites from the repository root:
 ```sh
 java -cp target/classes ru.innopolis.SemanticTestRunner
 java -cp target/classes ru.innopolis.BytecodeTestRunner
-java -cp target/classes ru.innopolis.CodegenPerson1TestRunner
 ```
 
 The suites cover semantic checks, AST optimizations, JVM generation and execution. [Source fixtures](examples/) · [MIT license](LICENSE)
